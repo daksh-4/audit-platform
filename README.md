@@ -1,6 +1,6 @@
 # clinical audit platform
 
-Building an open-source, modular clinical audit platform. Currently just a messy MVP but it works well enough to demo. The idea is to make formatting audits easy with specialty autocompletes and avoid crappy manual word docs.
+Building an open-source, modular clinical audit platform. Currently just a messy MVP but it works well enough to demo. The idea is to make formatting audits easy with autocompletes and avoid manual word docs and expensive services to build questionnaires for you.
 
 ### stack
 - next.js (app router)
