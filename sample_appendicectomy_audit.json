@@ -1,0 +1,114 @@
+{
+  "title": "National Appendicectomy Outcomes Audit",
+  "specialty": "surgery",
+  "questions": [
+    {
+      "id": "q1",
+      "type": "QUESTION",
+      "title": "Patient Demographics",
+      "required": true,
+      "isDesigning": true,
+      "blocks": [
+        {
+          "id": "b1",
+          "type": "NUMBER",
+          "label": "Age at time of surgery",
+          "required": true
+        },
+        {
+          "id": "b2",
+          "type": "OPTIONS_SINGLE",
+          "label": "Biological Sex",
+          "required": true,
+          "options": ["Male", "Female", "Prefer not to say"]
+        }
+      ]
+    },
+    {
+      "id": "q2",
+      "type": "QUESTION",
+      "title": "What is the patient ASA classification?",
+      "required": true,
+      "isDesigning": true,
+      "blocks": [
+        {
+          "id": "b3",
+          "type": "OPTIONS_SINGLE",
+          "label": "ASA Grade",
+          "required": true,
+          "options": [
+            "I - Normal healthy patient",
+            "II - Mild systemic disease",
+            "III - Severe systemic disease",
+            "IV - Severe systemic life threat",
+            "V - Moribund patient",
+            "VI - Declared brain-dead"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "q3",
+      "type": "PAGE_BREAK",
+      "title": "New Page Break",
+      "isDesigning": false,
+      "blocks": []
+    },
+    {
+      "id": "q4",
+      "type": "QUESTION",
+      "title": "Surgical Details",
+      "required": true,
+      "isDesigning": true,
+      "blocks": [
+        {
+          "id": "b4",
+          "type": "DATE",
+          "label": "Date of Operation",
+          "required": true
+        },
+        {
+          "id": "b5",
+          "type": "OPTIONS_SINGLE",
+          "label": "Surgical Approach",
+          "required": true,
+          "options": ["Open", "Laparoscopic"]
+        },
+        {
+          "id": "b6",
+          "type": "YES_NO",
+          "label": "Was there an appendix perforation?",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "q5",
+      "type": "QUESTION",
+      "title": "Post-Operative Complications",
+      "required": false,
+      "isDesigning": true,
+      "blocks": [
+        {
+          "id": "b7",
+          "type": "OPTIONS_MULTIPLE",
+          "label": "Select any complications (if applicable)",
+          "required": false,
+          "options": [
+            "Surgical site infection",
+            "Intra-abdominal abscess",
+            "Bleeding",
+            "Bowel obstruction",
+            "None"
+          ]
+        },
+        {
+          "id": "b8",
+          "type": "LONG_TEXT",
+          "label": "Additional Notes",
+          "required": false
+        }
+      ]
+    }
+  ]
+}
