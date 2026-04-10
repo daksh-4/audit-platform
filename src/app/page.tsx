@@ -10,11 +10,8 @@ export default function Home() {
           Design methodologically robust, analysis-ready audits without technical friction.
         </p>
         <div className="flex gap-4 mt-8">
-          <Button asChild size="lg">
-            <Link href="/builder">Launch Audit Builder</Link>
-          </Button>
-          <Button asChild variant="outline" size="lg">
-            <Link href="/library">Explore Public Audits</Link>
+          <Button render={<Link href="/builder" />} size="lg">
+            Launch Audit Builder
           </Button>
         </div>
       </div>

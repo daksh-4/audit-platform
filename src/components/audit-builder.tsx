@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -67,7 +67,7 @@ const SPECIALTY_BANKS: Record<string, { id: string, keywords: string[], title: s
   ]
 };
 
-const BLOCK_ICONS: Record<BlockType, any> = {
+const BLOCK_ICONS: Record<BlockType, React.ComponentType<{ className?: string }>> = {
   SHORT_TEXT: Type,
   LONG_TEXT: FileText,
   NUMBER: Hash,
@@ -89,11 +89,35 @@ const BLOCK_LABELS: Record<BlockType, string> = {
   OPTIONS_MULTIPLE: "Multiple Choice",
 };
 
+const STORAGE_KEY = "audit-builder-draft";
+
+function loadDraft(): { auditTitle: string; specialty: string; questions: Question[] } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 export function AuditBuilder() {
+  const [draft] = useState(() => loadDraft());
   const [activeTab, setActiveTab] = useState("metadata");
-  const [auditTitle, setAuditTitle] = useState("");
-  const [specialty, setSpecialty] = useState("general");
-  const [questions, setQuestions] = useState<Question[]>([]);
+  const [auditTitle, setAuditTitle] = useState(draft?.auditTitle ?? "");
+  const [specialty, setSpecialty] = useState(draft?.specialty ?? "general");
+  const [questions, setQuestions] = useState<Question[]>(draft?.questions ?? []);
+  const isFirstRender = useRef(true);
+
+  // Autosave to localStorage on every change (skip the initial render)
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ auditTitle, specialty, questions }));
+  }, [auditTitle, specialty, questions]);
 
   const totalBlocks = questions.reduce((sum, q) => sum + q.blocks.length, 0);
   const structuredBlocks = questions.reduce((sum, q) => sum + q.blocks.filter((b) => b.type !== "SHORT_TEXT" && b.type !== "LONG_TEXT").length, 0);
@@ -184,7 +208,7 @@ export function AuditBuilder() {
             </div>
             <div className="grid gap-2">
               <Label htmlFor="domain">Clinical Domain / Specialty (Primes the System)</Label>
-              <Select value={specialty} onValueChange={setSpecialty}>
+              <Select value={specialty} onValueChange={(v) => { if (v) setSpecialty(v); }}>
                 <SelectTrigger><SelectValue placeholder="Select specialty..." /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="general">General Medicine</SelectItem>
@@ -371,7 +395,7 @@ function QuestionBuilderNode({ question, index, specialty, updateQuestion, delet
   const suggestions = useMemo(() => {
     if (!question.title || question.isDesigning) return [];
     
-    let allRelevantTemplates = [...(SPECIALTY_BANKS[specialty] || []), ...SPECIALTY_BANKS["general"]];
+    const allRelevantTemplates = [...(SPECIALTY_BANKS[specialty] || []), ...SPECIALTY_BANKS["general"]];
     const searchTerms = question.title.toLowerCase().split(" ").filter(w => w.length > 2);
     if (searchTerms.length === 0) return [];
 
@@ -380,8 +404,8 @@ function QuestionBuilderNode({ question, index, specialty, updateQuestion, delet
     });
   }, [question.title, question.isDesigning, specialty]);
 
-  const applyTemplate = (template: any) => {
-    const newBlocks = template.blocks.map((b: any) => ({ ...b, id: crypto.randomUUID() }));
+  const applyTemplate = (template: (typeof SPECIALTY_BANKS)[string][number]) => {
+    const newBlocks = template.blocks.map((b) => ({ ...b, id: crypto.randomUUID() }));
     updateQuestion(question.id, { blocks: newBlocks, isDesigning: true });
   };
 
@@ -482,7 +506,7 @@ function QuestionBuilderNode({ question, index, specialty, updateQuestion, delet
                </div>
             )}
             
-            {question.blocks.map((block, idx) => {
+            {question.blocks.map((block) => {
               const Icon = BLOCK_ICONS[block.type];
               return (
                 <div key={block.id} className="relative group bg-white rounded-lg border shadow-sm text-sm">
@@ -504,7 +528,7 @@ function QuestionBuilderNode({ question, index, specialty, updateQuestion, delet
                           <div key={i} className="flex items-center gap-2">
                             <div className={`w-4 h-4 border-2 border-slate-300 shrink-0 ${block.type === "OPTIONS_SINGLE" ? "rounded-full" : "rounded"}`} />
                             <Input value={opt} onChange={(e) => { const newOpts = [...(block.options || [])]; newOpts[i] = e.target.value; updateBlock(block.id, { options: newOpts }); }} className="h-8 text-sm" />
-                            <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 shrink-0 hover:bg-red-50 hover:text-red-500" onClick={() => updateBlock(block.id, { options: block.options?.filter((_, idx) => idx !== i) })}><X className="w-3.5 h-3.5" /></Button>
+                            <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 shrink-0 hover:bg-red-50 hover:text-red-500" onClick={() => updateBlock(block.id, { options: block.options?.filter((_, optIdx) => optIdx !== i) })}><X className="w-3.5 h-3.5" /></Button>
                           </div>
                         ))}
                         <Button variant="ghost" size="sm" className="h-7 text-xs text-blue-600 hover:text-blue-700 bg-blue-50 mt-1 font-medium" onClick={() => updateBlock(block.id, { options: [...(block.options || []), `Option ${(block.options?.length || 0) + 1}`] })}>
