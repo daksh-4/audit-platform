@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -8,8 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Trash2, ShieldAlert, Calendar, FileText, CheckSquare, ListChecks, Hash, MapPin, Sparkles, ToggleLeft, Edit3, Type, X, Download, Upload } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Plus, Trash2, ShieldAlert, Calendar, FileText, CheckSquare, ListChecks, Hash, MapPin, Sparkles, ToggleLeft, Edit3, Type, X, Download, Upload, Save, FolderOpen, CheckCircle2, Link2, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
 
 // --- TYPES ---
 type BlockType = "SHORT_TEXT" | "LONG_TEXT" | "NUMBER" | "DATE" | "YES_NO" | "OPTIONS_SINGLE" | "OPTIONS_MULTIPLE" | "ADDRESS";
@@ -89,12 +91,16 @@ const BLOCK_LABELS: Record<BlockType, string> = {
   OPTIONS_MULTIPLE: "Multiple Choice",
 };
 
-const STORAGE_KEY = "audit-builder-draft";
+const GLOBAL_DRAFT_KEY = "audit-builder-draft";
 
-function loadDraft(): { auditTitle: string; specialty: string; questions: Question[] } | null {
+function storageKey(auditId: string | null): string {
+  return auditId ? `audit-draft-${auditId}` : GLOBAL_DRAFT_KEY;
+}
+
+function loadDraft(auditId: string | null): { auditTitle: string; specialty: string; questions: Question[] } | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey(auditId));
     if (!raw) return null;
     return JSON.parse(raw);
   } catch {
@@ -102,13 +108,75 @@ function loadDraft(): { auditTitle: string; specialty: string; questions: Questi
   }
 }
 
+function formatSavedAgo(date: Date): string {
+  const seconds = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (seconds < 5) return "just now";
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return date.toLocaleDateString();
+}
+
+type ServerAuditRow = {
+  id: string;
+  title: string;
+  clinicalDomain: string;
+  status: "DRAFT" | "PUBLISHED";
+  updatedAt: string;
+};
+
+type AuditStatus = "DRAFT" | "PUBLISHED";
+
 export function AuditBuilder() {
-  const [draft] = useState(() => loadDraft());
+  const [draft] = useState(() => loadDraft(null));
   const [activeTab, setActiveTab] = useState("metadata");
   const [auditTitle, setAuditTitle] = useState(draft?.auditTitle ?? "");
   const [specialty, setSpecialty] = useState(draft?.specialty ?? "general");
   const [questions, setQuestions] = useState<Question[]>(draft?.questions ?? []);
+  const [auditId, setAuditId] = useState<string | null>(null);
+  const [status, setStatus] = useState<AuditStatus>("DRAFT");
+  const [isSaving, setIsSaving] = useState(false);
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
+  const [loadDialogOpen, setLoadDialogOpen] = useState(false);
+  const [serverAudits, setServerAudits] = useState<ServerAuditRow[]>([]);
+  const [loadingList, setLoadingList] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(false);
   const isFirstRender = useRef(true);
+  const didBoot = useRef(false);
+  const dirtyRef = useRef(false);
+
+  // Load audit from URL param on first mount
+  useEffect(() => {
+    if (didBoot.current) return;
+    didBoot.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const urlId = params.get("id");
+    if (!urlId) return;
+    setInitialLoading(true);
+    (async () => {
+      try {
+        const res = await fetch(`/api/audits/${urlId}`);
+        if (!res.ok) {
+          toast.error("Couldn't load that audit.");
+          return;
+        }
+        const data = await res.json();
+        setAuditTitle(data.title ?? "");
+        setSpecialty(data.clinicalDomain ?? "general");
+        setQuestions((data.questions ?? []).map((q: Question) => ({ ...q, isDesigning: false })));
+        setAuditId(data.id);
+        setStatus(data.status);
+        localStorage.removeItem(GLOBAL_DRAFT_KEY);
+      } catch {
+        toast.error("Couldn't load that audit. Check your connection.");
+      } finally {
+        setInitialLoading(false);
+      }
+    })();
+  }, []);
 
   // Autosave to localStorage on every change (skip the initial render)
   useEffect(() => {
@@ -116,8 +184,11 @@ export function AuditBuilder() {
       isFirstRender.current = false;
       return;
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ auditTitle, specialty, questions }));
-  }, [auditTitle, specialty, questions]);
+    dirtyRef.current = true;
+    localStorage.setItem(storageKey(auditId), JSON.stringify({ auditTitle, specialty, questions }));
+  }, [auditTitle, specialty, questions, auditId]);
+
+  const isPublished = status === "PUBLISHED";
 
   const totalBlocks = questions.reduce((sum, q) => sum + q.blocks.length, 0);
   const structuredBlocks = questions.reduce((sum, q) => sum + q.blocks.filter((b) => b.type !== "SHORT_TEXT" && b.type !== "LONG_TEXT").length, 0);
@@ -166,33 +237,309 @@ export function AuditBuilder() {
         if (data.questions) setQuestions(data.questions);
       } catch (err) {
         console.error("Failed to parse JSON file", err);
-        alert("Failed to load template data.");
+        toast.error("Failed to load template data.");
       }
     };
     reader.readAsText(file);
     e.target.value = ''; // reset so the same file can be selected again
   };
 
+  const serverPayload = useCallback(() => ({
+    title: auditTitle.trim(),
+    clinicalDomain: specialty,
+    questions: questions.map((q) => ({
+      id: q.id,
+      type: q.type ?? "QUESTION",
+      title: q.title,
+      required: q.required,
+      justification: q.justification,
+      blocks: q.blocks.map((b) => ({
+        id: b.id,
+        type: b.type,
+        label: b.label,
+        required: b.required,
+        options: b.options,
+      })),
+    })),
+  }), [auditTitle, specialty, questions]);
+
+  const handleSaveToServer = useCallback(async () => {
+    if (isSaving) return;
+    if (isPublished) {
+      toast.error("Unpublish before editing this audit.");
+      return;
+    }
+    if (!auditTitle.trim()) {
+      toast.error("Add a title before saving.");
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const payload = serverPayload();
+      if (auditId) {
+        const res = await fetch(`/api/audits/${auditId}`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: "Save failed" }));
+          toast.error(err.error ?? "Couldn't save. Your draft is kept on this device.");
+          return;
+        }
+        dirtyRef.current = false;
+        setLastSavedAt(new Date());
+        toast.success("Saved");
+      } else {
+        const res = await fetch(`/api/audits`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: "Save failed" }));
+          toast.error(err.error ?? "Couldn't save. Your draft is kept on this device.");
+          return;
+        }
+        const { id } = await res.json();
+        setAuditId(id);
+        dirtyRef.current = false;
+        setLastSavedAt(new Date());
+        // Move the URL to reflect the new id so a refresh lands on the same audit
+        const url = new URL(window.location.href);
+        url.searchParams.set("id", id);
+        window.history.replaceState(null, "", url.toString());
+        // Clear the unscoped draft; future writes land in the scoped key
+        localStorage.removeItem(GLOBAL_DRAFT_KEY);
+        toast.success("Saved");
+      }
+    } catch {
+      toast.error("Couldn't save. Your draft is kept on this device.");
+    } finally {
+      setIsSaving(false);
+    }
+  }, [auditId, auditTitle, isPublished, isSaving, serverPayload]);
+
+  // Periodic autosave every 10s when linked and dirty
+  useEffect(() => {
+    if (!auditId || isPublished) return;
+    const id = window.setInterval(() => {
+      if (dirtyRef.current && !isSaving) {
+        handleSaveToServer();
+      }
+    }, 10_000);
+    return () => window.clearInterval(id);
+  }, [auditId, isPublished, isSaving, handleSaveToServer]);
+
+  const openLoadDialog = useCallback(async () => {
+    setLoadDialogOpen(true);
+    setLoadingList(true);
+    try {
+      const res = await fetch(`/api/audits`);
+      if (!res.ok) {
+        toast.error("Couldn't load your audits.");
+        setServerAudits([]);
+        return;
+      }
+      const data = await res.json();
+      setServerAudits(data.audits ?? []);
+    } catch {
+      toast.error("Couldn't reach the server.");
+    } finally {
+      setLoadingList(false);
+    }
+  }, []);
+
+  const handleLoadAudit = useCallback(async (id: string) => {
+    try {
+      const res = await fetch(`/api/audits/${id}`);
+      if (!res.ok) {
+        toast.error("Couldn't load that audit.");
+        return;
+      }
+      const data = await res.json();
+      setAuditTitle(data.title ?? "");
+      setSpecialty(data.clinicalDomain ?? "general");
+      setQuestions((data.questions ?? []).map((q: Question) => ({ ...q, isDesigning: false })));
+      setAuditId(data.id);
+      setStatus(data.status);
+      setLastSavedAt(new Date(data.updatedAt));
+      localStorage.removeItem(GLOBAL_DRAFT_KEY);
+      const url = new URL(window.location.href);
+      url.searchParams.set("id", id);
+      window.history.replaceState(null, "", url.toString());
+      setLoadDialogOpen(false);
+      toast.success("Loaded");
+    } catch {
+      toast.error("Couldn't load that audit.");
+    }
+  }, []);
+
+  const handleNewAudit = useCallback(() => {
+    setAuditId(null);
+    setStatus("DRAFT");
+    setAuditTitle("");
+    setSpecialty("general");
+    setQuestions([]);
+    setLastSavedAt(null);
+    dirtyRef.current = false;
+    localStorage.removeItem(GLOBAL_DRAFT_KEY);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("id");
+    window.history.replaceState(null, "", url.toString());
+    setActiveTab("metadata");
+  }, []);
+
+  const handlePublish = useCallback(async () => {
+    if (!auditId) {
+      toast.error("Save your audit before publishing.");
+      return;
+    }
+    setIsPublishing(true);
+    try {
+      const res = await fetch(`/api/audits/${auditId}/publish`, { method: "POST" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: "Publish failed" }));
+        type Issue = { field?: string; message: string };
+        const issues = err.issues as Issue[] | undefined;
+        if (issues && issues.length > 0) {
+          toast.error(issues[0].message);
+        } else {
+          toast.error(err.error ?? "Publish failed");
+        }
+        return;
+      }
+      setStatus("PUBLISHED");
+      toast.success("Published");
+    } catch {
+      toast.error("Couldn't publish. Try again.");
+    } finally {
+      setIsPublishing(false);
+    }
+  }, [auditId]);
+
+  const handleUnpublish = useCallback(async () => {
+    if (!auditId) return;
+    setIsPublishing(true);
+    try {
+      const res = await fetch(`/api/audits/${auditId}/publish`, { method: "DELETE" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: "Unpublish failed" }));
+        toast.error(err.error ?? "Unpublish failed");
+        return;
+      }
+      setStatus("DRAFT");
+      toast.success("Unpublished");
+    } catch {
+      toast.error("Couldn't unpublish. Try again.");
+    } finally {
+      setIsPublishing(false);
+    }
+  }, [auditId]);
+
+  const handleCopyLink = useCallback(() => {
+    if (!auditId) return;
+    const link = `${window.location.origin}/audit/${auditId}/respond`;
+    navigator.clipboard.writeText(link).then(
+      () => toast.success("Link copied"),
+      () => toast.error("Couldn't copy link")
+    );
+  }, [auditId]);
+
   return (
     <div className="space-y-6 relative">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="grid w-full grid-cols-3 lg:w-[600px]">
-            <TabsTrigger value="metadata">1. System Priming</TabsTrigger>
-            <TabsTrigger value="questions">2. Questionnaire Design</TabsTrigger>
-            <TabsTrigger value="preview">3. Preview End-User Form</TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <div className="flex gap-2 shrink-0">
-          <Button variant="outline" className="text-slate-600 border-slate-300" onClick={() => document.getElementById("template-upload")?.click()}>
-            <Upload className="w-4 h-4 mr-2" /> Load Template
-          </Button>
-          <input type="file" id="template-upload" className="hidden" accept=".json" onChange={handleLoadData} />
-          <Button variant="default" className="bg-slate-900 text-white hover:bg-slate-800" onClick={handleSaveData}>
-            <Download className="w-4 h-4 mr-2" /> Save Template
-          </Button>
+      <div className="rounded-lg border border-border bg-card p-4 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="text-sm font-semibold text-slate-900 truncate max-w-[28rem]">
+              {auditTitle.trim() || "Untitled audit"}
+            </span>
+            <Badge
+              variant={isPublished ? "default" : "secondary"}
+              className={isPublished ? "bg-primary text-primary-foreground" : "bg-slate-100 text-slate-700"}
+            >
+              {status}
+            </Badge>
+            {initialLoading && (
+              <span className="text-xs text-slate-500 flex items-center gap-1">
+                <Loader2 className="w-3 h-3 animate-spin" /> Loading…
+              </span>
+            )}
+            {isPublished && (
+              <span className="text-xs text-amber-700 flex items-center gap-1">
+                <ShieldAlert className="w-3.5 h-3.5" /> Editing locked while published
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-3 text-xs text-slate-500">
+            {lastSavedAt && <span>Saved {formatSavedAgo(lastSavedAt)}</span>}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              onClick={handleSaveToServer}
+              disabled={isSaving || isPublished}
+              className="bg-slate-900 text-white hover:bg-slate-800"
+            >
+              {isSaving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
+              {auditId ? "Save" : "Save to Server"}
+            </Button>
+            <Button variant="outline" onClick={openLoadDialog}>
+              <FolderOpen className="w-4 h-4 mr-2" /> Load from Server
+            </Button>
+            {auditId && (
+              <Button variant="ghost" size="sm" onClick={handleNewAudit} className="text-slate-500">
+                <Plus className="w-3.5 h-3.5 mr-1.5" /> New
+              </Button>
+            )}
+            <div className="h-6 w-px bg-border mx-1" aria-hidden />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => document.getElementById("template-upload")?.click()}
+              className="text-slate-600"
+            >
+              <Upload className="w-3.5 h-3.5 mr-1.5" /> Import JSON
+            </Button>
+            <input type="file" id="template-upload" className="hidden" accept=".json" onChange={handleLoadData} />
+            <Button variant="ghost" size="sm" onClick={handleSaveData} className="text-slate-600">
+              <Download className="w-3.5 h-3.5 mr-1.5" /> Export JSON
+            </Button>
+          </div>
+          <div className="flex items-center gap-2">
+            {isPublished ? (
+              <>
+                <Button onClick={handleCopyLink} className="bg-primary text-primary-foreground hover:bg-primary/90">
+                  <Link2 className="w-4 h-4 mr-2" /> Copy link
+                </Button>
+                <Button variant="outline" onClick={handleUnpublish} disabled={isPublishing}>
+                  {isPublishing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+                  Unpublish
+                </Button>
+              </>
+            ) : (
+              <Button
+                onClick={handlePublish}
+                disabled={isPublishing || !auditId}
+                className="bg-primary text-primary-foreground hover:bg-primary/90"
+              >
+                {isPublishing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
+                Publish
+              </Button>
+            )}
+          </div>
         </div>
       </div>
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+        <TabsList className="grid w-full grid-cols-3 lg:w-[600px]">
+          <TabsTrigger value="metadata">1. System Priming</TabsTrigger>
+          <TabsTrigger value="questions">2. Questionnaire Design</TabsTrigger>
+          <TabsTrigger value="preview">3. Preview End-User Form</TabsTrigger>
+        </TabsList>
+      </Tabs>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsContent value="metadata">
@@ -386,6 +733,53 @@ export function AuditBuilder() {
         </Card>
       </TabsContent>
       </Tabs>
+
+      <Dialog open={loadDialogOpen} onOpenChange={setLoadDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Your saved audits</DialogTitle>
+            <DialogDescription>
+              Pick one to load into the editor. Unsaved changes on this device will be discarded.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="-mx-4 px-4 max-h-[60vh] overflow-y-auto">
+            {loadingList ? (
+              <div className="py-8 text-center text-sm text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin inline mr-2" /> Loading…
+              </div>
+            ) : serverAudits.length === 0 ? (
+              <div className="py-8 text-center text-sm text-slate-500">No saved audits yet.</div>
+            ) : (
+              <ul className="divide-y">
+                {serverAudits.map((a) => (
+                  <li key={a.id}>
+                    <button
+                      type="button"
+                      onClick={() => handleLoadAudit(a.id)}
+                      className="w-full text-left py-3 px-1 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-medium text-sm truncate">{a.title || "Untitled audit"}</span>
+                        <Badge
+                          variant="secondary"
+                          className={a.status === "PUBLISHED" ? "bg-primary/10 text-primary" : "bg-slate-100 text-slate-700"}
+                        >
+                          {a.status}
+                        </Badge>
+                      </div>
+                      <div className="text-xs text-slate-500 mt-1 flex gap-3">
+                        <span className="capitalize">{a.clinicalDomain}</span>
+                        <span>Updated {new Date(a.updatedAt).toLocaleDateString()}</span>
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <DialogFooter showCloseButton />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
